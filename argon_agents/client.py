@@ -241,7 +241,7 @@ class ArgonClient:
         plan = self.merge_preview(project, branch)
         return self.merge_apply(plan["id"], strategy)
 
-   def undo(
+    def undo(
         self,
         project: str,
         branch: str,
@@ -279,6 +279,7 @@ class ArgonClient:
             self._path("projects", project, "branches", branch, "undo"),
             body,
         )
+    
     def snapshot(self, project: str, branch: str) -> dict:
         return self._call("POST", self._path("projects", project, "branches", branch, "snapshots"))
 
