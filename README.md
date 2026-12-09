@@ -184,9 +184,10 @@ run = argon.sandbox_from_pin("my-project", "eval-v1", ttl_minutes=30)
 run.discard()          # the pin remains; fork it again while it exists
 ```
 
-## Managing sandboxes
+## Managing projects and sandboxes
 
 ```python
+argon.list_projects()                               # list of project dicts
 argon.list_sandboxes("my-project")                 # list of sandbox dicts
 sandbox.extend(30)                                 # TTL becomes 30 minutes from now
 sandbox.keep()                                     # remove the TTL; discard it yourself

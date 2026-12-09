@@ -6,6 +6,15 @@ described on [GitHub Releases](https://github.com/argon-lab/argon-agents/release
 
 ## [Unreleased]
 
+### Fixed
+
+- The older `ArgonClient` methods now percent-encode the project, branch,
+  pin and merge-plan ids they put in a URL, so a name containing `#` or `?`
+  can no longer target a different resource. `delete_branch("demo", "exp#2")`
+  now sends `DELETE /projects/demo/branches/exp%232` instead of deleting
+  `exp`. `release`, `undo`, `diff`, `checkout` and the pin, sandbox and
+  merge-plan calls are fixed the same way.
+
 ## [0.4.1] - 2026-12-07
 
 ### Fixed
@@ -78,3 +87,6 @@ described on [GitHub Releases](https://github.com/argon-lab/argon-agents/release
 
 Install: `python3 -m pip install 'argon-agents==0.3.0'` (add `[langgraph]`
 for the LangGraph checkpointer).
+
+
+- `undo()` accepts `merge_plan_id=` to revert exactly the changes an applied merge made; `from_lsn` is now optional.

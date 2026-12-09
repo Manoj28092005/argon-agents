@@ -44,6 +44,11 @@ class ArgonClient:
         ``?`` or spaces stay inside their own segment."""
         return tuple(quote(segment, safe="") for segment in segments)
 
+    @classmethod
+    def _path(cls, *segments: str) -> str:
+        """Build a request path from raw segments, encoding each one."""
+        return "/" + "/".join(cls._seg(*segments))
+
     def _call(self, method: str, path: str, json: Optional[dict] = None) -> dict:
         response = self._session.request(
             method, f"{self.api_url}/api/v1{path}", json=json or {}, timeout=self.timeout
@@ -60,6 +65,9 @@ class ArgonClient:
 
     # -- projects & branches ----------------------------------------------
 
+    def list_projects(self) -> list[dict]:
+        return self._call("GET", "/projects").get("projects") or []
+
     def create_project(self, name: str) -> dict:
         return self._call("POST", "/projects", {"name": name})
 
@@ -71,24 +79,28 @@ class ArgonClient:
                 raise
 
     def list_branches(self, project: str) -> list[dict]:
-        return self._call("GET", f"/projects/{project}/branches")["branches"]
+        return self._call("GET", self._path("projects", project, "branches"))["branches"]
 
     def branch_info(self, project: str, branch: str) -> dict:
-        return self._call("GET", f"/projects/{project}/branches/{branch}")
+        return self._call("GET", self._path("projects", project, "branches", branch))
 
     def create_branch(self, project: str, name: str, from_branch: str = "main") -> dict:
         return self._call(
-            "POST", f"/projects/{project}/branches", {"name": name, "from": from_branch}
+            "POST",
+            self._path("projects", project, "branches"),
+            {"name": name, "from": from_branch},
         )
 
     def delete_branch(self, project: str, branch: str) -> None:
-        self._call("DELETE", f"/projects/{project}/branches/{branch}")
+        self._call("DELETE", self._path("projects", project, "branches", branch))
 
     def checkout(self, project: str, branch: str, *, actor: Optional[str] = None) -> str:
         """Materialize a branch and return its MongoDB connection string."""
-        return self._call("POST", f"/projects/{project}/branches/{branch}/checkout", {"actor": actor} if actor else {})[
-            "connection_string"
-        ]
+        return self._call(
+            "POST",
+            self._path("projects", project, "branches", branch, "checkout"),
+            {"actor": actor} if actor else {},
+        )["connection_string"]
 
     # -- sandboxes ----------------------------------------------------------
 
@@ -123,26 +135,28 @@ class ArgonClient:
             body["name"] = name
         if credential:
             body["credential"] = True
-        resp = self._call("POST", f"/projects/{project}/sandboxes", body)
+        resp = self._call("POST", self._path("projects", project, "sandboxes"), body)
         return Sandbox._from_response(self, project, resp)
 
     def list_sandboxes(self, project: str) -> list[dict]:
         """Sandboxes of a project. Each item has a ``branch`` and, unless the
         sandbox was created with ``credential=True``, a ``connection_string``.
         Returns an empty list when there are none."""
-        return self._call("GET", f"/projects/{project}/sandboxes").get("sandboxes") or []
+        return self._call("GET", self._path("projects", project, "sandboxes")).get("sandboxes") or []
 
     def extend_sandbox(self, project: str, branch: str, ttl_minutes: int) -> dict:
         """Set a sandbox's TTL to ``ttl_minutes`` from now. Returns
         ``{"expires_at": ...}``."""
         return self._call(
-            "POST", f"/projects/{project}/sandboxes/{branch}/extend", {"ttl_minutes": ttl_minutes}
+            "POST",
+            self._path("projects", project, "sandboxes", branch, "extend"),
+            {"ttl_minutes": ttl_minutes},
         )
 
     def keep_sandbox(self, project: str, branch: str) -> dict:
         """Remove a sandbox's TTL so it is no longer swept. Returns
         ``{"kept": True}``."""
-        return self._call("POST", f"/projects/{project}/sandboxes/{branch}/keep")
+        return self._call("POST", self._path("projects", project, "sandboxes", branch, "keep"))
 
     # -- pins (reproducible eval datasets) -----------------------------------
 
@@ -163,13 +177,13 @@ class ArgonClient:
             body["lsn"] = lsn
         if note:
             body["note"] = note
-        return self._call("POST", f"/projects/{project}/pins", body)
+        return self._call("POST", self._path("projects", project, "pins"), body)
 
     def list_pins(self, project: str) -> list[dict]:
-        return self._call("GET", f"/projects/{project}/pins")["pins"]
+        return self._call("GET", self._path("projects", project, "pins"))["pins"]
 
     def delete_pin(self, project: str, name: str) -> None:
-        self._call("DELETE", f"/projects/{project}/pins/{name}")
+        self._call("DELETE", self._path("projects", project, "pins", name))
 
     def sandbox_from_pin(
         self,
@@ -187,22 +201,23 @@ class ArgonClient:
             body["actor"] = actor
         if name:
             body["name"] = name
-        resp = self._call("POST", f"/projects/{project}/pins/{pin}/sandboxes", body)
+        resp = self._call("POST", self._path("projects", project, "pins", pin, "sandboxes"), body)
         return Sandbox._from_response(self, project, resp)
 
     def branch_from_pin(self, project: str, pin: str, name: str) -> dict:
         """Create a branch that starts at exactly the pinned state. Unlike
         :meth:`sandbox_from_pin` it has no TTL. Returns the branch."""
-        project, pin = self._seg(project, pin)
-        return self._call("POST", f"/projects/{project}/pins/{pin}/branches", {"name": name})
+        return self._call(
+            "POST", self._path("projects", project, "pins", pin, "branches"), {"name": name}
+        )
 
     # -- diff / merge / undo ------------------------------------------------
 
     def diff(self, project: str, branch: str) -> dict:
-        return self._call("GET", f"/projects/{project}/branches/{branch}/diff")
+        return self._call("GET", self._path("projects", project, "branches", branch, "diff"))
 
     def merge_preview(self, project: str, branch: str) -> dict:
-        return self._call("POST", f"/projects/{project}/branches/{branch}/merge-preview")
+        return self._call("POST", self._path("projects", project, "branches", branch, "merge-preview"))
 
     def list_merge_plans(self, project: str) -> list[dict]:
         """Merge plans of a project. Returns an empty list when there are none."""
@@ -211,12 +226,11 @@ class ArgonClient:
 
     def merge_plan(self, plan_id: str) -> dict:
         """One merge plan, including its ``status``, ``changes`` and ``conflicts``."""
-        (plan_id,) = self._seg(plan_id)
-        return self._call("GET", f"/merge-plans/{plan_id}")
+        return self._call("GET", self._path("merge-plans", plan_id))
 
     def merge_apply(self, plan_id: str, strategy: Optional[str] = None) -> dict:
         body = {"strategy": strategy} if strategy else {}
-        return self._call("POST", f"/merge-plans/{plan_id}/apply", body)
+        return self._call("POST", self._path("merge-plans", plan_id, "apply"), body)
 
     def merge(self, project: str, branch: str, strategy: Optional[str] = None) -> dict:
         """Preview and apply immediately, without pausing for review.
@@ -227,7 +241,7 @@ class ArgonClient:
         plan = self.merge_preview(project, branch)
         return self.merge_apply(plan["id"], strategy)
 
-    def undo(
+   def undo(
         self,
         project: str,
         branch: str,
@@ -238,6 +252,10 @@ class ArgonClient:
         *,
         merge_plan_id: Optional[str] = None,
     ) -> dict:
+        """Revert a range of LSNs or an applied merge plan.
+
+        ``merge_plan_id`` cannot be combined with ``from_lsn``, ``to_lsn``, or ``actor``.
+        """
         if merge_plan_id is not None:
             if from_lsn is not None or to_lsn is not None or actor is not None:
                 raise ValueError(
@@ -256,12 +274,16 @@ class ArgonClient:
             if actor:
                 body["actor"] = actor
 
-        return self._call("POST", f"/projects/{project}/branches/{branch}/undo", body)
+        return self._call(
+            "POST",
+            self._path("projects", project, "branches", branch, "undo"),
+            body,
+        )
     def snapshot(self, project: str, branch: str) -> dict:
-        return self._call("POST", f"/projects/{project}/branches/{branch}/snapshots")
+        return self._call("POST", self._path("projects", project, "branches", branch, "snapshots"))
 
     def time_travel_info(self, project: str, branch: str) -> dict:
-        return self._call("GET", f"/projects/{project}/branches/{branch}/time-travel")
+        return self._call("GET", self._path("projects", project, "branches", branch, "time-travel"))
 
     def time_travel_query(
         self,
@@ -285,8 +307,7 @@ class ArgonClient:
             raise ValueError("skip and limit need a collection")
         params = {"lsn": lsn, "collection": collection, "skip": skip, "limit": limit}
         query = urlencode({k: v for k, v in params.items() if v is not None})
-        project, branch = self._seg(project, branch)
-        path = f"/projects/{project}/branches/{branch}/time-travel/query"
+        path = self._path("projects", project, "branches", branch, "time-travel", "query")
         return self._call("GET", f"{path}?{query}" if query else path)
 
     def entries(
@@ -303,7 +324,12 @@ class ArgonClient:
 
         Follows the server's pages (it caps each at 500 entries) until
         `has_more` is false, so the whole history, or the whole filtered
-        range, is returned."""
+        range, is returned.
+
+        ``to_lsn`` must be ``None`` (no upper bound) or ``>= 1``; passing a
+        value below 1 raises ``ValueError`` before sending any request."""
+        if to_lsn is not None and to_lsn < 1:
+            raise ValueError("to_lsn must be >= 1")
         base = {"from_lsn": from_lsn, "actor": actor, "collection": collection}
         upper = to_lsn
         out: list[dict] = []
@@ -314,7 +340,8 @@ class ArgonClient:
             params["limit"] = 500
             body = self._call(
                 "GET",
-                f"/projects/{project}/branches/{branch}/entries?{urlencode(params)}",
+                self._path("projects", project, "branches", branch, "entries")
+                + f"?{urlencode(params)}",
             )
             page = body.get("entries") or []
             out.extend(page)
@@ -329,7 +356,7 @@ class ArgonClient:
 
     def release(self, project: str, branch: str) -> None:
         """Stop writers before calling: capture is drained before release."""
-        self._call("POST", f"/projects/{project}/branches/{branch}/release")
+        self._call("POST", self._path("projects", project, "branches", branch, "release"))
 
     def capture_status(self) -> list[dict]:
         return self._call("GET", "/status/ingesters").get("capture", [])

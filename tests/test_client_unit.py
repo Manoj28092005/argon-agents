@@ -2,6 +2,7 @@
 
 import datetime
 import json
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -60,6 +61,27 @@ def test_older_engines_report_no_indexes():
     sandbox = client.sandbox_from_pin("p", "pin")
     assert sandbox.indexes == 0
     assert sandbox.index_notes == []
+
+
+def test_list_projects_sends_get_and_unwraps_list():
+    projects = [{"name": "first"}, {"name": "second"}]
+    client, sent = _client({"projects": projects})
+    assert client.list_projects() == projects
+    assert sent == [("GET", "http://argon.test/api/v1/projects", {})]
+
+
+@pytest.mark.parametrize("projects", [[], None])
+def test_list_projects_empty(projects):
+    client, _ = _client({"projects": projects})
+    assert client.list_projects() == []
+
+
+def test_list_projects_propagates_api_error():
+    client, _ = _client({})
+    client._session.request = lambda *a, **kw: _Response({"error": "unauthorized"}, status=401)
+    with pytest.raises(ArgonError, match="unauthorized") as exc:
+        client.list_projects()
+    assert exc.value.status == 401
 
 
 def test_list_sandboxes_sends_get_and_unwraps_list():
@@ -145,6 +167,14 @@ def test_entries_honours_explicit_to_lsn():
     client, urls = _paged_client([{"entries": [{"lsn": 9}], "has_more": False}])
     client.entries("p", "b", to_lsn=9)
     assert "to_lsn=9" in urls[0]
+
+
+@pytest.mark.parametrize("bad_to_lsn", [0, -1])
+def test_entries_rejects_to_lsn_below_one(bad_to_lsn):
+    client, urls = _paged_client(PAGES)
+    with pytest.raises(ValueError, match="to_lsn must be >= 1"):
+        client.entries("p", "b", to_lsn=bad_to_lsn)
+    assert urls == []
 
 
 def test_entries_rejects_a_page_that_does_not_advance():
@@ -245,6 +275,91 @@ def test_merge_plan_encodes_plan_id():
     client, sent = _client({"id": "a/b", "status": "pending"})
     client.merge_plan("a/b#1")
     assert sent[0][1] == "http://argon.test/api/v1/merge-plans/a%2Fb%231"
+
+
+def test_older_methods_encode_path_segments():
+    client, sent = _client(
+        {"entries": [], "has_more": False, "connection_string": "mongodb://h/db"}
+    )
+    client.delete_branch("my/proj", "exp#2")
+    client.release("p", "a?b")
+    client.diff("p 1", "feat/x y")
+    client.entries("p", "exp#2")
+    client.checkout("my/proj", "exp#2")
+    assert sent[0][:2] == (
+        "DELETE", "http://argon.test/api/v1/projects/my%2Fproj/branches/exp%232"
+    )
+    assert sent[1][:2] == (
+        "POST", "http://argon.test/api/v1/projects/p/branches/a%3Fb/release"
+    )
+    assert sent[2][:2] == (
+        "GET", "http://argon.test/api/v1/projects/p%201/branches/feat%2Fx%20y/diff"
+    )
+    assert sent[3][1].startswith(
+        "http://argon.test/api/v1/projects/p/branches/exp%232/entries?"
+    )
+    assert sent[4][:2] == (
+        "POST", "http://argon.test/api/v1/projects/my%2Fproj/branches/exp%232/checkout"
+    )
+
+
+def test_sandbox_keeps_the_raw_project_and_encodes_it_once():
+    client, sent = _client(dict(REPLY_EVERYTHING))
+    sandbox = client.create_sandbox("p 1")
+    sandbox.discard()
+    assert [urlsplit(url).path for _, url, _ in sent] == [
+        "/api/v1/projects/p%201/sandboxes",
+        "/api/v1/projects/p%201/branches/sb",
+    ]
+
+    client, sent = _client(dict(REPLY_EVERYTHING))
+    sandbox = client.sandbox_from_pin("p#1", "pin/2")
+    sandbox.keep()
+    assert [urlsplit(url).path for _, url, _ in sent] == [
+        "/api/v1/projects/p%231/pins/pin%2F2/sandboxes",
+        "/api/v1/projects/p%231/sandboxes/sb/keep",
+    ]
+
+
+REPLY_EVERYTHING = {
+    "branch": "sb",
+    "connection_string": "mongodb://u:p@h/argon_br_1?authSource=argon_br_1",
+    "expires_at": None,
+    "forked_from": "main",
+    "branches": [],
+    "pins": [],
+    "sandboxes": [],
+    "plans": [],
+    "entries": [],
+    "has_more": False,
+    "kept": True,
+}
+
+
+def test_every_project_segment_method_encodes():
+    calls = [
+        ("list_branches", ("p#1",), "projects/p%231/branches"),
+        ("branch_info", ("p#1", "b?2"), "projects/p%231/branches/b%3F2"),
+        ("create_branch", ("p#1", "b2"), "projects/p%231/branches"),
+        ("checkout", ("p#1", "b?2"), "projects/p%231/branches/b%3F2/checkout"),
+        ("list_sandboxes", ("p#1",), "projects/p%231/sandboxes"),
+        ("sandbox_from_pin", ("p#1", "pin#2"), "projects/p%231/pins/pin%232/sandboxes"),
+        ("list_pins", ("p#1",), "projects/p%231/pins"),
+        ("delete_pin", ("p#1", "a/b"), "projects/p%231/pins/a%2Fb"),
+        ("merge_preview", ("p#1", "b?2"), "projects/p%231/branches/b%3F2/merge-preview"),
+        ("merge_apply", ("a/b#1",), "merge-plans/a%2Fb%231/apply"),
+        ("snapshot", ("p#1", "b?2"), "projects/p%231/branches/b%3F2/snapshots"),
+        ("time_travel_info", ("p#1", "b?2"), "projects/p%231/branches/b%3F2/time-travel"),
+        ("undo", ("p#1", "b?2", 5), "projects/p%231/branches/b%3F2/undo"),
+        ("entries", ("p#1", "b?2"), "projects/p%231/branches/b%3F2/entries"),
+        ("extend_sandbox", ("p#1", "b?2", 5), "projects/p%231/sandboxes/b%3F2/extend"),
+        ("keep_sandbox", ("p#1", "b?2"), "projects/p%231/sandboxes/b%3F2/keep"),
+    ]
+    for name, args, expected in calls:
+        client, sent = _client(dict(REPLY_EVERYTHING))
+        getattr(client, name)(*args)
+        url = sent[0][1]
+        assert urlsplit(url).path == "/api/v1/" + expected, (name, url)
 
 
 @pytest.mark.parametrize(("timestamp", "microsecond", "offset_hours"), [
