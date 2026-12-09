@@ -63,6 +63,27 @@ def test_older_engines_report_no_indexes():
     assert sandbox.index_notes == []
 
 
+def test_list_projects_sends_get_and_unwraps_list():
+    projects = [{"name": "first"}, {"name": "second"}]
+    client, sent = _client({"projects": projects})
+    assert client.list_projects() == projects
+    assert sent == [("GET", "http://argon.test/api/v1/projects", {})]
+
+
+@pytest.mark.parametrize("projects", [[], None])
+def test_list_projects_empty(projects):
+    client, _ = _client({"projects": projects})
+    assert client.list_projects() == []
+
+
+def test_list_projects_propagates_api_error():
+    client, _ = _client({})
+    client._session.request = lambda *a, **kw: _Response({"error": "unauthorized"}, status=401)
+    with pytest.raises(ArgonError, match="unauthorized") as exc:
+        client.list_projects()
+    assert exc.value.status == 401
+
+
 def test_list_sandboxes_sends_get_and_unwraps_list():
     client, sent = _client({"sandboxes": [{"branch": {"name": "sb"}}]})
     assert client.list_sandboxes("p") == [{"branch": {"name": "sb"}}]
